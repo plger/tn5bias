@@ -1,7 +1,7 @@
 Package: tn5bias
 Type: Package
 Title: Tn5 sequence bias correction for ATAC-seq
-Version: 0.99.8
+Version: 0.99.9
 Date: 2026-12-03
 Authors@R: c(
     person("Pierre-Luc", "Germain", email="pierre-luc.germain@hest.ethz.ch",

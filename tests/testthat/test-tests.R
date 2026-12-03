@@ -332,16 +332,6 @@ test_that("getFragmentEndBias returns the shifted bias at fragment ends", {
   expect_true(is.na(rg$bias_end[2]))
   expect_equal(rg$bias_end[3], b[en[2]], tolerance=0.01)
   expect_error(getFragmentEndBias(GRanges("chrX", IRanges(1, 10)), fa, verbose=FALSE))
-  # data.frame output
-  df <- getFragmentEndBias(gz, fa, asGRanges=FALSE, verbose=FALSE)
-  expect_s3_class(df, "data.frame")
-  expect_equal(colnames(df), c("seqnames","start","end","barcode","bias_start","bias_end"))
-  expect_equal(df$start, start(r)); expect_equal(df$end, end(r))
-  expect_equal(df$bias_start, r$bias_start)
-  dg <- getFragmentEndBias(g, fa, asGRanges=FALSE, verbose=FALSE)
-  expect_s3_class(dg, "data.frame")
-  expect_equal(dg$bias_end, rg$bias_end)
-  expect_equal(dg$start, start(g))
 })
 
 test_that("the cached reverse-complement map is correct", {

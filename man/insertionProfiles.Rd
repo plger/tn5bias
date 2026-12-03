@@ -15,7 +15,9 @@ insertionProfiles(
   barcodes = NULL,
   melt = TRUE,
   scaleArgs = list(),
-  verbose = TRUE
+  verbose = TRUE,
+  BPPARAM = SerialParam(),
+  nthreads = 1L
 )
 }
 \arguments{
@@ -27,8 +29,8 @@ extend beyond the sequences' boundaries are dropped.}
 which can be either indexed BAM files (the 5' ends of all reads are used, 
 so it works for single- as well as paired-end data) or tabix-indexed 
 fragment files (ending with .tsv.gz or .bed.gz). Alternatively, a named 
-list of per-sample \code{GRanges} of width-1 cut sites, with the strand 
-indicating which strand the cut is on.}
+list of per-sample \code{GRanges} of width-1 cleavage sites, with the strand 
+indicating which strand the cleavage is on.}
 
 \item{genome}{A \link[Rsamtools]{FaFile} or \code{BSgenome} from which to 
 fetch the sequences. Sequence names must match those of `regions`.}
@@ -60,6 +62,17 @@ data.frame (default) instead of a list (see Value).}
 `windowSize`, `minCount`).}
 
 \item{verbose}{Logical; whether to print progress messages.}
+
+\item{BPPARAM}{A \code{\link[BiocParallel]{BiocParallelParam}} object
+specifying whether and how to parallelize across regions (default
+\code{SerialParam()}, i.e. no parallelization). A multi-worker `BPPARAM`
+is the most efficient strategy for many short regions; for few long
+regions, use `nthreads` instead (and not both).}
+
+\item{nthreads}{The number of (RcppParallel) threads to use to compute the
+bias along each region (default 1). This is independent of `BPPARAM`: with
+a multi-worker `BPPARAM`, each worker uses `nthreads` threads, so keep
+`nthreads=1` to avoid oversubscribing the cores.}
 }
 \value{
 If `melt=TRUE`, a data.frame with columns `position` (relative to the
@@ -71,7 +84,7 @@ If `melt=TRUE`, a data.frame with columns `position` (relative to the
   following elements:
 \describe{
  \item{`raw` and `corrected`}{ Arrays of dimensions positions x strand x 
-  sample with the aggregate observed and bias-corrected cut counts.}
+  sample with the aggregate observed and bias-corrected cleavage counts.}
  \item{`bias`}{ A matrix (positions x strand) with the mean bias (as odds
   ratio, with scale 1) across regions.}
  \item{`nRegions`}{ The number of regions used (after dropping those 
@@ -81,20 +94,37 @@ If `melt=TRUE`, a data.frame with columns `position` (relative to the
 }
 }
 \description{
-Computes aggregate Tn5 cut (i.e. read 5' end) profiles around a set of 
+Computes aggregate Tn5 cleavage (i.e. read 5' end) profiles around a set of 
 regions (e.g. motif matches), both as observed and after correction for the
 Tn5 sequence bias, separately for each strand and for each of one or more 
 samples. The bias is computed only once per region, and shared across 
 samples.
 }
 \details{
-For each position of each region, the cut counts of each strand are divided
+For each position of each region, the cleavage counts of each strand are divided
 by the bias of that strand (see \code{\link{getSequenceTn5Bias}} with 
 `shift=FALSE`), raised to the sample's scale (see 
 \code{\link{estimateBiasScale}}), and then summed across regions. Note that 
-the bias, and therefore the correction, is applied on each cut separately 
+the bias, and therefore the correction, is applied on each cleavage separately 
 and is thus unaffected by the regions' orientation. Strands are reported 
 relative to the orientation of the regions: for regions on the negative 
 strand, the profile is reversed and the strands are swapped, so that 
 strand "+" always means "same strand as the region".
+}
+\examples{
+library(GenomicRanges)
+set.seed(1)
+s <- paste(sample(c("A","C","G","T"), 5000, replace=TRUE), collapse="")
+f <- tempfile(fileext=".fa")
+Biostrings::writeXStringSet(Biostrings::DNAStringSet(c(chrT=s)), f)
+Rsamtools::indexFa(f)
+# simulated cleavage sites (width-1 ranges with strand), and regions of interest:
+cuts <- GRanges("chrT", IRanges(sample(500:4500, 5000, replace=TRUE), 
+                                width=1),
+                strand=sample(c("+","-"), 5000, replace=TRUE))
+regions <- GRanges("chrT", IRanges(seq(1000, 4000, by=500), width=1), 
+                   strand="+")
+p <- insertionProfiles(regions, list(sample1=cuts), Rsamtools::FaFile(f),
+                       flank=25, scale=1, verbose=FALSE)
+head(p)
 }

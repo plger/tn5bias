@@ -18,8 +18,16 @@ vignette: |
   %\VignetteEncoding{UTF-8}
 ---
 
-```{r, include=FALSE}
+```{r setup, include=FALSE}
 library(BiocStyle)
+```
+
+# Installation
+
+```{r install, eval=FALSE}
+if (!requireNamespace("BiocManager", quietly=TRUE))
+    install.packages("BiocManager")
+BiocManager::install("tn5bias")
 ```
 
 # Introduction
@@ -35,13 +43,13 @@ However, the Tn5 itself has some weak sequence bias beyond accessibility. Very
 roughly, the bias in a +5/-5 nucleotides range around the 5' end can be 
 visualized in this way:
 
-```{r}
+```{r motif}
 library(tn5bias)
 library(ggplot2)
 data("tn5biasMotif")
 universalmotif::view_motifs(tn5biasMotif, use.type="PPM", text.size = 11) +
   scale_x_continuous(breaks=1:10, labels = c(-5:-1, 1:5)) +
-  labs(x="Position relative to the cut site", y="Probability")
+  labs(x="Position relative to the cleavage site", y="Probability")
 ```
 
 The actual bias is more complicated than that, first because the positions are 
@@ -49,7 +57,7 @@ not entirely independent from each other, and second because both the staggered
 cleavage on each strand are relevant to an insertion. This is best illustrated
 in this figure from [@hu2022selma]:
 
-```{r echo = FALSE, fig.cap = "Dimeric Tn5 insertion induces cleavage with a shift between strands. Adapted from Hu et al., Nat Comm 2022."}
+```{r strandfig, echo = FALSE, fig.cap = "Dimeric Tn5 insertion induces cleavage with a shift between strands. Adapted from Hu et al., Nat Commun 2022 reproduced under the CC BY 4.0 license."}
 knitr::include_graphics(system.file('extdata', 'bias_strands.png', package = 'tn5bias'))
 ```
 
@@ -64,26 +72,60 @@ Note that correcting such bias is irrelevant for many purposes (such as
 computing differential accessibility across samples), and becomes especially 
 important for tasks that 1) require nucleotide-resolution accessibility 
 profiles, such as footprint identification, and/or 2) aggregate 
-over a large number of regions with high sequence similarity (e.g. insertion 
-profile around matches of a motif), and can thus amplify small biases.
+over a large number of regions with high sequence similarity (e.g. the 
+cleavage profile around matches of a motif), and can thus amplify small biases.
 
+## Relation to other tools
+
+Several tools model and correct the sequence bias of Tn5 (or of other 
+cleavage enzymes), often as one step of a larger workflow (and therefore not
+easily usable for other purposes) :
+
+* SELMA [@hu2022selma], which provides the bias model that `tn5bias` uses, as 
+  part of a Python pipeline for bulk and single-cell ATAC-seq;
+* TOBIAS [@bentsen2020tobias] and HINT-ATAC [@li2019hintatac], both written in
+  Python, which estimate bias and correct it before calling footprints;
+* scPrinter [@hu2025scprinter], which models the bias as part of a 
+  deep-learning footprinting framework;
+* seqOutBias [@martins2018seqoutbias], a command-line program (written in 
+  Rust) that scales read counts to correct enzyme sequence bias;
+* ArchR [@granja2021archr] and Signac (both R packages), which normalize 
+  motif footprints for the Tn5 insertion bias.
+
+Beside SELMA, all methods concentrate on a single window around the (shifted)
+insertion site (i.e. midpoint between the two cleavage sites), typically by 
+looking at the over-representation of kmers (typically 6-mers). Such small 
+windows do not even cover both cleavage sites. HINT-ATAC and TOBIAS use larger 
+windows (and a dinucleotide matrix instead of kmers for TOBIAS), but are not 
+easily usable from R.
+
+SELMA's approach, instead, combines the regularized, stranded 10-mers at both 
+cleavage sites, and thus achieves excellent bias correction [@hu2022selma]. 
+Their computed bias is highly reproducible across cell-types and species 
+[@hu2022selma], which in practice means that it needs not be estimated de-novo 
+for every experiments.
+
+`tn5bias` builds on this observation by making the SELMA-estimated bias itself 
+available from R as a stand-alone, reusable output for any sequence. The bias
+itself is fixed, and only the magnitude of is tuned (see the 
+`estimateBiasScale()` function below).
 
 # Estimating Tn5 bias in a given sequence
 
 To estimate nucleotide-resolution bias in a given sequence, the first step is
 to get the per-kmer bias, which can be done as follows:
 
-```{r}
+```{r kmerbias}
 bias <- getTn5Bias()
 ```
 
-The bias was estimated from human naked DNA, but it is highly correlated to bias
-estimated from other genomes or from the mitochodrion [@hu2022selma], and 
-should thus be highly generalizable.
+The bias was estimated from human naked DNA using SELMA, but it is highly 
+correlated to bias estimated from other genomes or from the 
+mitochodrion [@hu2022selma], and should thus be highly generalizable.
 
 Then, we can use this to estimate bias at each position of an input sequence:
 
-```{r}
+```{r seqbias}
 # we generate a random sequence:
 set.seed(123)
 sequence <- paste0(sample(c("A","C","G","T"), 50, replace=TRUE), collapse="")
@@ -97,7 +139,7 @@ for each input sequence (in this case there is just one). By default, the
 results are odds ratio (OR), indicating how much more (or less) likely an 
 insertion is. We can best visualize it as log2-enrichment:
 
-```{r}
+```{r seqbiasplot}
 plot(log2(seqbias[[1]]), ylab="log2(enrichment)", xlab="Position", type="l")
 ```
 
@@ -115,6 +157,15 @@ load the entire genome in memory.
 Finally, the computed bias for a genome can be saved as a bigwig file directly
 by using `export.bw()` from the `r BiocStyle::Biocpkg("rtracklayer")` package.
 
+### Parallelization
+
+The computation is multi-threaded within a sequence via the `nthreads` 
+argument (which is the most efficient for few, long sequences). For many 
+shorter sequences, parallelize across sequences instead, by passing a 
+`BiocParallelParam` object (e.g. `BiocParallel::MulticoreParam(4)`, or 
+`SnowParam` on Windows) to the `BPPARAM` argument, which defaults to no 
+parallelization.
+
 ### Calling the functions repeatedly
 
 Each call of the functions that use the 10-mer bias table 
@@ -123,7 +174,7 @@ the table internally. If you call them many times (e.g. in a loop over
 sequences or samples), it is faster to prepare it once with `getTn5Bias()` and 
 pass it along:
 
-```{r, eval=FALSE}
+```{r repeatedcalls, eval=FALSE}
 kmerBias <- getTn5Bias()
 res <- lapply(seqs, getSequenceTn5Bias, bias=kmerBias, verbose=FALSE)
 ```
@@ -132,25 +183,40 @@ res <- lapply(seqs, getSequenceTn5Bias, bias=kmerBias, verbose=FALSE)
 
 By default, the functions have a different behavior than the original SELMA 
 method, in that they provide bias for the shifted insertion sites, i.e. after 
-the typical +4/-5 shift that is applied to the fragments. This means that the
+the typical shift that is applied to the fragments (+4 on the positive strand 
+and -5 on the negative strand^[Note that this traditional shift is in 0-based 
+coordinates. Using the 1-based positions, the shifts is 4 bases inwards for both
+ends, as is done in this package]). This means that the
 bias is the same for both strands. It is possible, however, to compute bias for
 the 5' end of the unshifted fragments (i.e. as they were aligned) on the 
 positive strand by setting `shift=FALSE`. The same can be done for the negative
 strand by additionally setting `complement=TRUE`:
 
-```{r}
+```{r strands}
 seqbias_pos <- getSequenceTn5Bias(sequence, bias=bias, verbose=FALSE,
                                   shift=FALSE)
 seqbias_neg <- getSequenceTn5Bias(sequence, bias=bias, verbose=FALSE,
                                   shift=FALSE, complement=TRUE)
 # we visualize the two
-plot(log2(seqbias[[1]]), ylab="log2(enrichment)", xlab="Position", type="l",
-     col=2, lty="dashed", lwd=2)
+plot(log2(seqbias_pos[[1]]), ylab="log2(enrichment)", xlab="Position", 
+     type="l", col=2, lty="dashed", lwd=2)
 lines(log2(seqbias_neg[[1]]), col="3")
-legend(x=0,y=3, legend = c("pos","neg"), col = 2:3, lwd=2, lty=c("dashed","solid"))
+legend("topright", legend = c("pos","neg"), col = 2:3, lwd=2, lty=c("dashed","solid"))
 ```
 
-Note, however that the bias on the negative strand is the same, shifted by 8 nucleotides.
+Note, however that the bias on the negative strand is the same, shifted by 8 
+nucleotides.
+
+# Working with a dummy ATACseq dataset
+
+To illustrate the remaining functions, we use a small simulated dataset: 
+
+```{r simulate, message=FALSE}
+library(GenomicRanges)
+set.seed(42)
+dummy <- getDummyCuts(scale=1.5)
+genome <- dummy$genome
+```
 
 ## Adapting the bias strength to a sample
 
@@ -158,56 +224,84 @@ The kmer bias depends on the enzyme, and can therefore be assumed to be the same
 across samples/experiments. The strength of the bias, however, may
 vary [@wang2026]. The bias can be amplified or attenuated by a factor `k` (i.e.
 using `bias^k`) that is estimated from the data by the `estimateBiasScale()` 
-function. The estimation requires the (shifted) insertion counts
-per position, and the corresponding bias computed with `scale=1`. 
+function. The estimation requires the insertion counts per position (i.e. the 
+cleavage sites shifted by +4 or -4 bp depending on the strand), and the 
+corresponding bias computed with `scale=1`. 
 Mitochondrial reads, if sufficiently abundant, are ideal for this purpose as 
 they are dominated by the bias. Use `seqs="chrM"` for this purpose, otherwise 
 any sequences can be used, as the windows used are sub-sampled across the range 
 of bias. 
 
-```{r, eval=FALSE}
-# ins: a list (or RleList) of shifted insertion counts per position, 
-# named by sequence
-b <- getSequenceTn5Bias(genomeFaFile, asInteger=TRUE)
-est <- estimateBiasScale(ins, b, seqs="chrM")
+The function can directly take the cleavage sites (here as a `GRanges`), but it 
+can also be the path to an indexed BAM file or to a fragment file, along with 
+the `genome`, and computes the insertion counts and the bias from them:
+
+```{r estimatescale}
+est <- estimateBiasScale(dummy$cuts, genome=genome, kmerBias=bias, 
+                         minCount=10)
 est$scale
-# the bias for the sample is then obtained by scaling the pre-computed bias 
-# (much faster than re-computing it from the sequence):
+```
+
+The estimated scale can then be used to obtain the bias for the sample by 
+scaling the pre-computed bias (which is much faster than re-computing it from 
+the sequence):
+
+```{r scalebias}
+b <- getSequenceTn5Bias(genome, bias=bias, asInteger=TRUE, verbose=FALSE)
 b2 <- scaleBias(b, est$scale)
+```
+
+## Aggregate profiles around regions, with and without bias correction
+
+A typical use of the bias is to correct the aggregate cleavage profile around a 
+set of regions, such as motif matches. This can be done by `insertionProfiles`, 
+which reads the cleavage sites (5' ends of reads) of one or more samples (BAM or 
+tabix-indexed fragment files, or a `GRanges` of cleavage sites as in the example
+here), computes the bias of each strand for each region only once, and returns 
+the observed and bias-corrected aggregate profiles of each strand and sample.
+
+```{r insertionprofiles, fig.cap="Aggregate profile around the motif, before and after correction."}
+p <- insertionProfiles(dummy$regions, samples=c(ctrl=dummy$cuts), 
+                       genome=genome, flank=50, scale=est$scale, bias=bias, 
+                       verbose=FALSE)
+library(ggplot2)
+ggplot(p, aes(position, value, colour=strand)) + geom_line() +
+    facet_wrap(~track, ncol=1, scales="free_y") + theme_bw()
+```
+
+The raw profile is dominated by the sequence-specific bias, while the corrected 
+one reveals the footprint of the motif. Strands are reported relative to the 
+orientation of the regions. If `scale=NULL`, the scale is estimated from the 
+data.
+
+## Bias of regions and fragments
+
+The overall bias of regions (e.g. peaks) can be obtained with 
+`getRegionTn5Bias()`, which returns the regions with the scores in their 
+metadata columns (`tn5bias_*`):
+
+```{r regionbias}
+peaks <- resize(dummy$regions, 300, fix="center")
+peaks <- getRegionTn5Bias(peaks, genome, bias=bias, scale=est$scale,
+                          method=c("mean","max"), verbose=FALSE)
+head(peaks, 3)
+```
+
+However, note that this is almost the same as taking the regions' GC content 
+[@wang2026], and thus not really worth the effort.
+
+Similarly, `getFragmentEndBias()` returns, for fragments, the bias at the 
+insertion sites at each of the two ends. The fragments can be given as a 
+`GRanges` (as here) or as the path to a tabix-indexed fragment file:
+
+```{r fragmentbias}
+fb <- getFragmentEndBias(dummy$fragments, genome, bias=bias, 
+                         scale=est$scale, verbose=FALSE)
+head(fb, 3)
 ```
 
 
 <br/><br/>
-
-## Aggregate profiles around regions, with and without bias correction
-
-A typical use of the bias is to correct the aggregate cut profile around a set
-of regions, such as motif matches. This is done by `insertionProfiles`, which
-reads the cut sites (5' ends of reads) of one or more samples (BAM or 
-tabix-indexed fragment files), computes the bias of each strand for each region
-only once, and returns the observed and bias-corrected aggregate profiles of
-each strand and sample.
-
-
-```{r, eval=FALSE}
-# assuming `motifMatches` is a GRanges (with strand) of motif matches :
-p <- insertionProfiles(motifMatches, samples=c(ctrl="ctrl.bam"), 
-                     genome=BSgenome.Hsapiens.UCSC.hg38, flank=100,
-                     scale=1.5) # set scale=NULL to estimate the bias scale
-```
-
-Not having real data at hand, we'll load an example profile and plot what an 
-output looks like:
-
-```{r}
-data(exampleInsertionProfile)
-library(ggplot2)
-ggplot(exampleInsertionProfile,
-       aes(position, value, colour=strand)) + geom_line() +
-    facet_wrap(~track, ncol=1, scales="free_y") + theme_bw()
-```
-
-Strands are reported relative to the orientation of the regions.
 
 <br/><br/>
 

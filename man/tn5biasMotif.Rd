@@ -5,15 +5,29 @@
 \alias{tn5biasMotif}
 \title{Tn5 bias motif}
 \format{
-An object of class \code{matrix} (inherits from \code{array}) with 4 rows and 10 columns.
+A numeric matrix with one row per nucleotide (A, C, G, T) and one
+column per position of the 10-mer. Each value is the average log2 odds
+ratio of the 10-mers having that nucleotide at that position. It can be 
+used, for instance, to draw a sequence logo of the bias. It was generated
+using `system.file('scripts', 'biasMotif.R', package='tn5bias')`.
+}
+\source{
+Derived from \code{\link{tn5biasKmers}}, see its documentation.
 }
 \usage{
 data(tn5biasMotif)
 }
 \description{
-A motif summary of the Tn5 bias, summarized from the kmer-level bias
-obtained using SELMA (Hu et al. 2022). See \link{getTn5Bias} for more
-information. This has been generated using
-system.file('inst/scripts/', 'biasMotif.R', package='tn5bias')
+A motif summary of the Tn5 bias, summarized from the k-mer-level bias of
+\code{\link{tn5biasKmers}}, which was obtained using SELMA (Hu et al. 2022).
+}
+\examples{
+data(tn5biasMotif)
+round(tn5biasMotif, 2)
+}
+\references{
+Hu, S.S., Liu, L., Li, Q. et al. Intrinsic bias estimation for improved 
+analysis of bulk and single-cell chromatin accessibility profiles using 
+SELMA. Nat Commun 13, 5533 (2022). https://doi.org/10.1038/s41467-022-33194-z
 }
 \keyword{datasets}

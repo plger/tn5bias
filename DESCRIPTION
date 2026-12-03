@@ -1,13 +1,18 @@
 Package: tn5bias
 Type: Package
 Title: Tn5 sequence bias correction for ATAC-seq
-Version: 0.99.6
-Date: 2026-10-19
+Version: 0.99.8
+Date: 2026-12-03
 Authors@R: c(
     person("Pierre-Luc", "Germain", email="pierre-luc.germain@hest.ethz.ch",
             role=c("cre","aut"), comment=c(ORCID="0000-0003-3418-4218")))
 Description:
-  Tn5, the enzyme used in tagmentation-based technologies such as ATAC-seq, has a characteristic sequence bias. This packages computes a per-nucleotide Tn5 sequence bias for given DNA sequences, based on stranded 10-mer bias pre-computed using SELMA (Hu et al., 2022) on naked human DNA (but should be applicable to other species). The bias can then be used to correct ATAC coverage signal.
+  Tn5, the enzyme used in tagmentation-based technologies such as ATAC-seq, has
+  a characteristic sequence bias. This package computes a per-nucleotide Tn5
+  sequence bias for given DNA sequences, based on stranded 10-mer bias
+  pre-computed using SELMA (Hu et al., 2022) on naked human DNA (but should be
+  applicable to other species). The bias can then be used to correct ATAC
+  coverage signal.
 License: GPL-3
 VignetteBuilder: knitr
 Encoding: UTF-8
@@ -16,7 +21,7 @@ Depends:
   R (>= 4.0)
 Imports:
   Rcpp (>= 1.0.14),
-  RcppParallel (>= 5.1.10.9000),
+  RcppParallel (>= 5.1.11),
   GenomicRanges,
   IRanges,
   Rsamtools,
@@ -38,5 +43,7 @@ Suggests:
     ggplot2
 LinkingTo: Rcpp, RcppParallel
 SystemRequirements: GNU make
+URL: https://github.com/plger/tn5bias
+BugReports: https://github.com/plger/tn5bias/issues
 Config/testthat/edition: 3
 Config/roxygen2/version: 8.0.0

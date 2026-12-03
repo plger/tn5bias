@@ -15,7 +15,9 @@ getRegionTn5Bias(
   borderWidth = NULL,
   borderCombine = c("sum", "product"),
   bias = NULL,
-  verbose = TRUE
+  verbose = TRUE,
+  BPPARAM = SerialParam(),
+  nthreads = 1L
 )
 }
 \arguments{
@@ -43,7 +45,7 @@ their bias is based) are ignored, since their bias is not informative.}
 
 \item{borderWidth}{If given, only the first and last `borderWidth` positions
 of each region are considered (separately), instead of the whole region. 
-This is relevant when cuts mostly occur at the borders of the regions 
+This is relevant when insertions mostly occur at the borders of the regions 
 (e.g. for the ends of larger fragments around peaks). The summary 
 (`method`) is applied to each of the two border windows, and the two are
 then combined according to `borderCombine`. Regions shorter than twice
@@ -51,29 +53,42 @@ then combined according to `borderCombine`. Regions shorter than twice
 
 \item{borderCombine}{How the scores of the two borders are combined: "sum" 
 (default; arithmetic mean of the odds ratios of the two borders, 
-appropriate when a cut at either border contributes to the count) or 
-"product" (geometric mean, appropriate when both cuts are needed, e.g. for
+appropriate when an insertion at either border contributes to the count) or 
+"product" (geometric mean, appropriate when both insertions are needed, e.g. for
 fragments spanning the region).}
 
 \item{bias}{An optional 10-mer bias table (see \code{\link{getTn5Bias}}).}
 
 \item{verbose}{Logical; whether to print progress messages.}
+
+\item{BPPARAM}{A \code{\link[BiocParallel]{BiocParallelParam}} object
+specifying whether and how to parallelize across regions (default
+\code{SerialParam()}, i.e. no parallelization). A multi-worker `BPPARAM`
+is the most efficient strategy for many short regions; for few long
+regions, use `nthreads` instead (and not both).}
+
+\item{nthreads}{The number of (RcppParallel) threads to use to compute the
+bias along each region (default 1). This is independent of `BPPARAM`: with
+a multi-worker `BPPARAM`, each worker uses `nthreads` threads, so keep
+`nthreads=1` to avoid oversubscribing the cores.}
 }
 \value{
-A numeric vector of the same length as `regions` (or, if several 
-  methods and/or quantiles are requested, a matrix with one column per 
-  score, e.g. "mean", "max", "quantile_0.98"). `NA` is returned for regions 
-  with too many unknown bases (see `maxNFraction`), including those 
-  entirely outside the sequences or on unknown sequences.
+The input `regions` (a \code{\link[GenomicRanges]{GRanges}}) with
+  the scores added as metadata columns named `tn5bias_<score>`, e.g.
+  `tn5bias_mean`, `tn5bias_max` or `tn5bias_quantile_0.98` (one column per
+  method and, for `method="quantile"`, per `q`), as well as the column
+  `tn5bias_nFrac`, the fraction of unknown bases of the region (`NA` for
+  regions not on a known sequence). The scores are `NA` for regions with
+  too many unknown bases (see `maxNFraction`), including those entirely
+  outside the sequences or on unknown sequences.
 }
 \description{
 Computes an aggregate Tn5 bias score for each region, based on the 
 per-nucleotide (shifted, i.e. insertion-site) bias of 
-\code{\link{getSequenceTn5Bias}}.
-}
-\details{
-With default settings (see the `method` argument), the region's overall
-bias is the mean bias over its positions.
+\code{\link{getSequenceTn5Bias}}. With default settings (see the `method` 
+argument), the region's overall bias is the mean bias over its positions.
+Note that this is not normally more useful than using the regions' GC 
+content.
 }
 \examples{
 library(GenomicRanges)
@@ -83,5 +98,7 @@ f <- tempfile(fileext=".fa")
 Biostrings::writeXStringSet(Biostrings::DNAStringSet(c(chr1=s)), f)
 Rsamtools::indexFa(f)
 regions <- GRanges("chr1", IRanges(c(100,500,1000), width=200))
-getRegionTn5Bias(regions, Rsamtools::FaFile(f))
+res <- getRegionTn5Bias(regions, Rsamtools::FaFile(f))
+res
+res$tn5bias_mean
 }

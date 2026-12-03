@@ -21,7 +21,7 @@
 #'
 #' @param x Either the path to an indexed BAM file (requires `genome`; the 5' 
 #'   ends of all reads are used, so it works for single- as well as paired-end 
-#'   data), a tabix-indexed fragment file, a \code{GRanges} of width-1 cut 
+#'   data), a tabix-indexed fragment file, a \code{GRanges} of width-1 cleavage 
 #'   sites (see \code{\link{insertionProfiles}}; for these, `seqs` should 
 #'   preferably be given), or the insertion counts per position, i.e. a named list (or 
 #'   \code{IntegerList}, \code{RleList}) with one vector per sequence. 
@@ -51,7 +51,8 @@
 #'   input, from which the sequences (and thereby the bias) are obtained. 
 #'   Sequence names must match those of the BAM file.
 #' @param minMapq For BAM input, the minimum mapping quality (default 10).
-#' @param nthreads The number of threads used to compute the bias (BAM input).
+#' @param nthreads The number of (RcppParallel) threads used to compute the
+#'   bias along each sequence (BAM input; sequences are processed one at a time).
 #' @param kmerBias An optional 10-mer bias table (see \code{\link{getTn5Bias}}),
 #'   used to compute the bias from `genome` (BAM/fragment file input).
 #'

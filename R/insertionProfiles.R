@@ -1,16 +1,16 @@
 #' insertionProfiles
 #'
-#' Computes aggregate Tn5 cut (i.e. read 5' end) profiles around a set of 
+#' Computes aggregate Tn5 cleavage (i.e. read 5' end) profiles around a set of 
 #' regions (e.g. motif matches), both as observed and after correction for the
 #' Tn5 sequence bias, separately for each strand and for each of one or more 
 #' samples. The bias is computed only once per region, and shared across 
 #' samples.
 #' 
-#' For each position of each region, the cut counts of each strand are divided
+#' For each position of each region, the cleavage counts of each strand are divided
 #' by the bias of that strand (see \code{\link{getSequenceTn5Bias}} with 
 #' `shift=FALSE`), raised to the sample's scale (see 
 #' \code{\link{estimateBiasScale}}), and then summed across regions. Note that 
-#' the bias, and therefore the correction, is applied on each cut separately 
+#' the bias, and therefore the correction, is applied on each cleavage separately 
 #' and is thus unaffected by the regions' orientation. Strands are reported 
 #' relative to the orientation of the regions: for regions on the negative 
 #' strand, the profile is reversed and the strands are swapped, so that 
@@ -23,8 +23,8 @@
 #'   which can be either indexed BAM files (the 5' ends of all reads are used, 
 #'   so it works for single- as well as paired-end data) or tabix-indexed 
 #'   fragment files (ending with .tsv.gz or .bed.gz). Alternatively, a named 
-#'   list of per-sample \code{GRanges} of width-1 cut sites, with the strand 
-#'   indicating which strand the cut is on.
+#'   list of per-sample \code{GRanges} of width-1 cleavage sites, with the strand 
+#'   indicating which strand the cleavage is on.
 #' @param genome A \link[Rsamtools]{FaFile} or \code{BSgenome} from which to 
 #'   fetch the sequences. Sequence names must match those of `regions`.
 #' @param flank The number of nucleotides on each side of the region centers 
@@ -46,6 +46,15 @@
 #'   `windowSize`, `minCount`).
 #' @param melt Logical; whether to return the profiles as a long-format
 #'   data.frame (default) instead of a list (see Value).
+#' @param BPPARAM A \code{\link[BiocParallel]{BiocParallelParam}} object
+#'   specifying whether and how to parallelize across regions (default
+#'   \code{SerialParam()}, i.e. no parallelization). A multi-worker `BPPARAM`
+#'   is the most efficient strategy for many short regions; for few long
+#'   regions, use `nthreads` instead (and not both).
+#' @param nthreads The number of (RcppParallel) threads to use to compute the
+#'   bias along each region (default 1). This is independent of `BPPARAM`: with
+#'   a multi-worker `BPPARAM`, each worker uses `nthreads` threads, so keep
+#'   `nthreads=1` to avoid oversubscribing the cores.
 #' @param verbose Logical; whether to print progress messages.
 #'
 #' @return If `melt=TRUE`, a data.frame with columns `position` (relative to the
@@ -57,7 +66,7 @@
 #'   following elements:
 #' \describe{
 #'  \item{`raw` and `corrected`}{ Arrays of dimensions positions x strand x 
-#'   sample with the aggregate observed and bias-corrected cut counts.}
+#'   sample with the aggregate observed and bias-corrected cleavage counts.}
 #'  \item{`bias`}{ A matrix (positions x strand) with the mean bias (as odds
 #'   ratio, with scale 1) across regions.}
 #'  \item{`nRegions`}{ The number of regions used (after dropping those 
@@ -66,6 +75,22 @@
 #'  \item{`positions`}{ The position relative to the region center.}
 #' }
 #' @export
+#' @examples
+#' library(GenomicRanges)
+#' set.seed(1)
+#' s <- paste(sample(c("A","C","G","T"), 5000, replace=TRUE), collapse="")
+#' f <- tempfile(fileext=".fa")
+#' Biostrings::writeXStringSet(Biostrings::DNAStringSet(c(chrT=s)), f)
+#' Rsamtools::indexFa(f)
+#' # simulated cleavage sites (width-1 ranges with strand), and regions of interest:
+#' cuts <- GRanges("chrT", IRanges(sample(500:4500, 5000, replace=TRUE), 
+#'                                 width=1),
+#'                 strand=sample(c("+","-"), 5000, replace=TRUE))
+#' regions <- GRanges("chrT", IRanges(seq(1000, 4000, by=500), width=1), 
+#'                    strand="+")
+#' p <- insertionProfiles(regions, list(sample1=cuts), Rsamtools::FaFile(f),
+#'                        flank=25, scale=1, verbose=FALSE)
+#' head(p)
 #' @import GenomicRanges
 #' @importFrom GenomeInfoDb seqlengths seqnames
 #' @importFrom BiocGenerics strand start end width
@@ -75,7 +100,8 @@
 #' @importFrom utils read.delim
 insertionProfiles <- function(regions, samples, genome, flank=100L, scale=1, 
                               bias=NULL, minMapq=10L, barcodes=NULL, 
-                              melt=TRUE, scaleArgs=list(), verbose=TRUE){
+                              melt=TRUE, scaleArgs=list(), verbose=TRUE,
+                              BPPARAM=SerialParam(), nthreads=1L){
   stopifnot(is(regions, "GRanges"), length(regions) > 0, 
             is.null(scale) || is.numeric(scale))
   flank <- as.integer(flank)
@@ -101,7 +127,7 @@ insertionProfiles <- function(regions, samples, genome, flank=100L, scale=1,
   # center and resize regions, drop those out of bounds
   isneg <- as.character(strand(regions))=="-"
   ctr <- as.integer(floor((start(regions) + end(regions))/2))
-  sl <- if(is(genome, "FaFile")) seqlengths(genome) else seqlengths(genome)
+  sl <- seqlengths(genome)
   sn <- as.character(seqnames(regions))
   ok <- sn %in% names(sl) & ctr-flank-pad >= 1L
   ok[ok] <- ctr[ok]+flank+pad <= sl[sn[ok]]
@@ -118,7 +144,8 @@ insertionProfiles <- function(regions, samples, genome, flank=100L, scale=1,
     Biostrings::getSeq(genome, grx)
   bm <- function(complement){
     b <- getSequenceTn5Bias(sq, bias=bias, shift=FALSE, complement=complement,
-                            verbose=FALSE)
+                            verbose=FALSE, BPPARAM=BPPARAM,
+                            nthreads=nthreads)
     matrix(unlist(b, use.names=FALSE), nrow=W+2L*pad)[pad+seq_len(W),,drop=FALSE]
   }
   bias_g <- list(plus=bm(FALSE), minus=bm(TRUE)) # in genomic orientation
@@ -142,7 +169,7 @@ insertionProfiles <- function(regions, samples, genome, flank=100L, scale=1,
   raw <- corr <- array(0, dim=c(W, 2L, length(samples)), dimnames=dn)
   
   for(s in names(samples)){
-    if(verbose) message("Counting cuts in ", s, "...")
+    if(verbose) message("Counting cleavages in ", s, "...")
     cuts <- .getCuts(samples[[s]], grx, minMapq=minMapq, barcodes=barcodes)
     cn <- .countCuts(cuts, gr)  # list(plus=, minus=) in genomic orientation
     rm(cuts)
@@ -187,7 +214,7 @@ insertionProfiles <- function(regions, samples, genome, flank=100L, scale=1,
   d
 }
 
-# returns a GRanges of width-1 cut sites (strand = strand of the cut)
+# returns a GRanges of width-1 cleavage sites (strand = strand of the cleavage)
 .getCuts <- function(x, regions, minMapq=10L, barcodes=NULL){
   if(is(x, "GRanges")) return(x)
   stopifnot(is.character(x), length(x)==1)
@@ -208,8 +235,7 @@ insertionProfiles <- function(regions, samples, genome, flank=100L, scale=1,
   lines <- unlist(scanTabix(x, param=rr), use.names=FALSE)
   if(length(lines)==0) return(GRanges())
   d <- read.delim(text=lines, header=FALSE, stringsAsFactors=FALSE,
-                  colClasses=c("character","integer","integer",
-                               rep("NULL", 0)), 
+                  colClasses=c("character","integer","integer"), 
                   nrows=length(lines))
   if(!is.null(barcodes)){
     bc <- vapply(strsplit(lines, "\t", fixed=TRUE), `[`, character(1), 4L)

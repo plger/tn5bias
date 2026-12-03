@@ -7,12 +7,13 @@
 getSequenceTn5Bias(
   x,
   bias = NULL,
-  nthreads = 1L,
   complement = FALSE,
   asInteger = FALSE,
   shift = TRUE,
   scale = 1,
-  verbose = TRUE
+  verbose = TRUE,
+  nthreads = 1L,
+  BPPARAM = SerialParam()
 )
 }
 \arguments{
@@ -24,10 +25,6 @@ object, a character vector, or a DNAString or DNAStringSet.}
 (see \link{getTn5Bias}). When calling the function many times, it is 
 faster to call \code{\link{getTn5Bias}} once and pass the result here.}
 
-\item{nthreads}{The number of threads to use (default 1). Alternatively, a
-\code{BiocParallelParam} object, in which case parallelization is done
-across sequences.}
-
 \item{complement}{Logical; whether to compute the bias of cuts on the 
 negative strand (i.e. the 5' end of negative-strand reads, reported at 
 their genomic position). Only relevant when `shift=FALSE`.}
@@ -37,8 +34,8 @@ ratio to rounded 100*log2(OR) to ease the memory footprint. Recommended when
 computing genome-wide bias.}
 
 \item{shift}{Logical; whether to shift the bias, so that it represents not the 5'
-ends of (positives) fragments, but the insertion site (midpoint between the
-cleavages sites on each strand, i.e. 4 bp after the 5' end of a 
+ends of (positive-strand) reads, but the insertion site (midpoint between the
+cleavage sites on each strand, i.e. 4 bp after the 5' end of a 
 positive-strand read). The shifted bias is consistent with the 
 shifting often performed on ATAC-seq data, and is thus enabled by default.
 Note, however, that this is different from the original SELMA methods.
@@ -49,6 +46,18 @@ the bias used is `bias^scale` (default 1). This can be estimated for a given
 sample using \code{\link{estimateBiasScale}}.}
 
 \item{verbose}{Logical; whether to output progress messages.}
+
+\item{nthreads}{The number of (RcppParallel) threads to use to compute the 
+bias along a sequence (default 1). This is independent of `BPPARAM`: with
+a multi-worker `BPPARAM`, each worker uses `nthreads` threads, so keep
+`nthreads` low to avoid oversubscribing the cores.}
+
+\item{BPPARAM}{A \code{\link[BiocParallel]{BiocParallelParam}} object 
+specifying whether and how to parallelize across sequences (default 
+\code{SerialParam()}, i.e. no parallelization). Using several sequences 
+with a multi-worker `BPPARAM` is the most efficient strategy when the 
+input contains many short sequences; for few long sequences, use 
+`nthreads` instead (and not both).}
 }
 \value{
 An AtomicList of bias per position.

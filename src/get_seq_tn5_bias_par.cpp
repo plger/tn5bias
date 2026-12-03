@@ -16,9 +16,10 @@ inline int base_to_int(char c) {
   }
 }
 
-// Follows SELMA's bias_exp_cleavage_ATAC: for a cut at (0-based) position g,
-// the bias is the geometric mean of two 10-mers, because the two cleavage
-// sites of a Tn5 dimer are 9 bp apart:
+// Independent implementation (not a translation of SELMA's code) of the model
+// of Hu et al. (2022, Nat Commun): for a cut at (0-based) position g, the
+// bias is the geometric mean of two 10-mers, because the two cleavage sites of
+// a Tn5 dimer are 9 bp apart:
 //  + strand: kmer [g-5, g+4] and the reverse complement of kmer [g+4, g+13]
 //  - strand: reverse complement of kmer [g-4, g+5] and kmer [g-13, g-4]
 // The - strand cut at g+8 has the same bias as the + strand cut at g.

@@ -1,9 +1,9 @@
-data(tn5bias, package="tn5bias")
+data(tn5biasKmers, package="tn5bias")
 
 # build kmers:
 nts <- c("A","C","G","T")
 kmers <- expand.grid(nts,nts,nts,nts,nts,nts,nts,nts,nts,nts)
-bias <- tn5bias/100
+bias <- tn5biasKmers/100
 tn5biasMotif <- sapply(seq_len(10), \(j){
   rowsum(bias, kmers[,j])/262144
 })

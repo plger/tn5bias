@@ -133,6 +133,13 @@ test_that("insertionProfiles works across strands, samples and input types", {
   expect_true(all(is.na(m$sample[m$track=="bias"])))
 })
 
+# the score(s) of getRegionTn5Bias
+rb <- function(..., col="tn5bias_mean"){
+  r <- getRegionTn5Bias(...)
+  stopifnot(is(r, "GRanges"))
+  unname(S4Vectors::mcols(r)[[col]])
+}
+
 test_that("getRegionTn5Bias works", {
   library(GenomicRanges)
   set.seed(6)
@@ -143,19 +150,24 @@ test_that("getRegionTn5Bias works", {
   regs <- GRanges(c("chrT","chrT","chrT","chrX"), 
                   IRanges(c(500, 1000, 2950, 10), width=c(100, 300, 200, 50)))
   b <- as.numeric(getSequenceTn5Bias(chr, bias=bias, verbose=FALSE)[[1]])
-  r <- getRegionTn5Bias(regs, fa, bias=bias, verbose=FALSE)
+  full <- getRegionTn5Bias(regs, fa, bias=bias, verbose=FALSE)
+  expect_equal(granges(full), granges(regs))
+  expect_equal(colnames(mcols(full)), c("tn5bias_mean","tn5bias_nFrac"))
+  expect_equal(full$tn5bias_nFrac[1:2], c(0,0))
+  expect_true(is.na(full$tn5bias_nFrac[4]))
+  r <- full$tn5bias_mean
   expect_equal(r[1], mean(b[500:599]))
   expect_equal(r[2], mean(b[1000:1299]))
   # edge: positions without a full flank are ignored (no padding bias of 1)
-  r3 <- getRegionTn5Bias(regs[3], fa, bias=bias, maxNFraction=1, verbose=FALSE)
+  r3 <- rb(regs[3], fa, bias=bias, maxNFraction=1, verbose=FALSE)
   expect_equal(r3, mean(b[2950:2991]))
   expect_true(is.na(r[3]))  # 75% of the region is outside the sequence
   expect_true(is.na(r[4]))
-  expect_equal(getRegionTn5Bias(regs[1:2], fa, bias=bias, method="geometric", 
-                                log2=TRUE, verbose=FALSE),
+  expect_equal(rb(regs[1:2], fa, bias=bias, method="geometric", 
+                                log2=TRUE, verbose=FALSE, col="tn5bias_geometric"),
                c(mean(log2(b[500:599])), mean(log2(b[1000:1299]))))
-  expect_equal(getRegionTn5Bias(regs[1], fa, bias=bias, scale=2, 
-                                method="geometric", log2=TRUE, verbose=FALSE),
+  expect_equal(rb(regs[1], fa, bias=bias, scale=2, 
+                                method="geometric", log2=TRUE, verbose=FALSE, col="tn5bias_geometric"),
                2*mean(log2(b[500:599])))
 })
 
@@ -169,11 +181,11 @@ test_that("getRegionTn5Bias supports several scores", {
   b <- as.numeric(getSequenceTn5Bias(chr, bias=bias, verbose=FALSE)[[1]])
   r <- getRegionTn5Bias(regs, fa, bias=bias, method=c("mean","max","quantile"), 
                         q=c(0.9,0.98), verbose=FALSE)
-  expect_equal(colnames(r), c("mean","max","quantile_0.9","quantile_0.98"))
-  expect_equal(unname(r[1,"max"]), max(b[300:599]))
-  expect_equal(unname(r[2,"quantile_0.98"]), unname(quantile(b[900:1199], 0.98)))
-  expect_equal(unname(r[,"mean"]), 
-               getRegionTn5Bias(regs, fa, bias=bias, verbose=FALSE))
+  expect_equal(colnames(mcols(r)), paste0("tn5bias_", c("mean","max","quantile_0.9",
+                                                   "quantile_0.98","nFrac")))
+  expect_equal(r$tn5bias_max[1], max(b[300:599]))
+  expect_equal(r$tn5bias_quantile_0.98[2], unname(quantile(b[900:1199], 0.98)))
+  expect_equal(r$tn5bias_mean, rb(regs, fa, bias=bias, verbose=FALSE))
 })
 
 test_that("unknown bases are handled", {
@@ -186,13 +198,13 @@ test_that("unknown bases are handled", {
   regs <- GenomicRanges::GRanges("chrT", IRanges::IRanges(c(900, 1000, 1500, 1020), 
                                                           width=c(300, 100, 200, 20)))
   b <- as.numeric(getSequenceTn5Bias(chr, bias=bias, verbose=FALSE)[[1]])
-  r <- getRegionTn5Bias(regs, fa, bias=bias, verbose=FALSE)
+  r <- rb(regs, fa, bias=bias, verbose=FALSE)
   expect_true(all(is.na(r[c(2,4)])))            # (almost) all N
   expect_false(is.na(r[3]))
   # 900-1199: N at 1000-1049 (n=50, 17%): not scored with the default, 
   expect_true(is.na(r[1]))
   # ... but scored if allowed, excluding positions within 9bp of an N
-  r2 <- getRegionTn5Bias(regs[1], fa, bias=bias, maxNFraction=0.5, verbose=FALSE)
+  r2 <- rb(regs[1], fa, bias=bias, maxNFraction=0.5, verbose=FALSE)
   valid <- setdiff(900:1199, 991:1058)
   expect_equal(r2, mean(b[valid]))
   expect_equal(r[3], mean(b[1500:1699]))
@@ -221,14 +233,14 @@ test_that("border windows work", {
   regs <- GenomicRanges::GRanges("chrT", IRanges::IRanges(1000, width=300))
   b <- as.numeric(getSequenceTn5Bias(chr, bias=bias, verbose=FALSE)[[1]])
   L <- b[1000:1004]; R <- b[1295:1299]
-  g <- function(...) getRegionTn5Bias(regs, fa, bias=bias, borderWidth=5, verbose=FALSE, ...)
-  expect_equal(g(method="max"), (max(L)+max(R))/2)
-  expect_equal(g(method="max", borderCombine="product"), sqrt(max(L)*max(R)))
+  g <- function(..., col="tn5bias_mean") rb(regs, fa, col=col, bias=bias, borderWidth=5, verbose=FALSE, ...)
+  expect_equal(g(method="max", col="tn5bias_max"), (max(L)+max(R))/2)
+  expect_equal(g(method="max", borderCombine="product", col="tn5bias_max"), sqrt(max(L)*max(R)))
   expect_equal(g(method="mean"), (mean(L)+mean(R))/2)
-  expect_equal(g(method="max", log2=TRUE), log2((max(L)+max(R))/2))
-  expect_true(is.na(getRegionTn5Bias(regs, fa, bias=bias, borderWidth=200, verbose=FALSE)))
+  expect_equal(g(method="max", log2=TRUE, col="tn5bias_max"), log2((max(L)+max(R))/2))
+  expect_true(is.na(rb(regs, fa, bias=bias, borderWidth=200, verbose=FALSE)))
   # scale applies to the bias before summarizing
-  expect_equal(getRegionTn5Bias(regs, fa, bias=bias, borderWidth=5, method="mean", 
+  expect_equal(rb(regs, fa, bias=bias, borderWidth=5, method="mean", 
                                 scale=2, verbose=FALSE), (mean(L^2)+mean(R^2))/2)
 })
 
@@ -302,8 +314,11 @@ test_that("getFragmentEndBias returns the shifted bias at fragment ends", {
   write.table(d, fr, sep="\t", quote=FALSE, row.names=FALSE, col.names=FALSE)
   gz <- Rsamtools::bgzip(fr, overwrite=TRUE); Rsamtools::indexTabix(gz, format="bed")
   r <- getFragmentEndBias(gz, fa, verbose=FALSE)
-  expect_equal(nrow(r), 200)
-  expect_equal(names(r), c("seqnames","start","end","barcode","bias_start","bias_end"))
+  expect_s4_class(r, "GRanges")
+  expect_equal(length(r), 200)
+  expect_equal(start(r), st)
+  expect_equal(end(r), en)
+  expect_equal(colnames(mcols(r)), c("barcode","bias_start","bias_end"))
   expect_equal(r$bias_start, b[st], tolerance=0.01)
   expect_equal(r$bias_end, b[en], tolerance=0.01)
   # log2 and scale
@@ -317,6 +332,16 @@ test_that("getFragmentEndBias returns the shifted bias at fragment ends", {
   expect_true(is.na(rg$bias_end[2]))
   expect_equal(rg$bias_end[3], b[en[2]], tolerance=0.01)
   expect_error(getFragmentEndBias(GRanges("chrX", IRanges(1, 10)), fa, verbose=FALSE))
+  # data.frame output
+  df <- getFragmentEndBias(gz, fa, asGRanges=FALSE, verbose=FALSE)
+  expect_s3_class(df, "data.frame")
+  expect_equal(colnames(df), c("seqnames","start","end","barcode","bias_start","bias_end"))
+  expect_equal(df$start, start(r)); expect_equal(df$end, end(r))
+  expect_equal(df$bias_start, r$bias_start)
+  dg <- getFragmentEndBias(g, fa, asGRanges=FALSE, verbose=FALSE)
+  expect_s3_class(dg, "data.frame")
+  expect_equal(dg$bias_end, rg$bias_end)
+  expect_equal(dg$start, start(g))
 })
 
 test_that("the cached reverse-complement map is correct", {
@@ -326,4 +351,58 @@ test_that("the cached reverse-complement map is correct", {
   rc <- as.character(Biostrings::reverseComplement(Biostrings::DNAStringSet(km)))
   expect_equal(tn5bias:::.rcMap(), match(rc, km) - 1L)
   expect_identical(tn5bias:::.rcMap(), tn5bias:::.rcMap())
+})
+
+test_that("BPPARAM and nthreads give the same results", {
+  set.seed(12)
+  x <- Biostrings::DNAStringSet(vapply(1:30, function(i) 
+    paste(sample(c("A","C","G","T"), 100, replace=TRUE), collapse=""), 
+    character(1)))
+  names(x) <- paste0("s", 1:30)
+  r0 <- getSequenceTn5Bias(x, bias=bias, verbose=FALSE)
+  r1 <- getSequenceTn5Bias(x, bias=bias, verbose=FALSE, nthreads=2L)
+  r2 <- getSequenceTn5Bias(x, bias=bias, verbose=FALSE, 
+                           BPPARAM=BiocParallel::SnowParam(2))
+  expect_equal(r0, r1)
+  expect_equal(r0, r2)
+  # propagated by the region-level functions
+  d <- getDummyCuts(genomeSize=20000L, nMotifs=50L)
+  g0 <- getRegionTn5Bias(d$regions, d$genome, bias=bias, verbose=FALSE)
+  g1 <- getRegionTn5Bias(d$regions, d$genome, bias=bias, verbose=FALSE, nthreads=2L)
+  g2 <- getRegionTn5Bias(d$regions, d$genome, bias=bias, verbose=FALSE,
+                         BPPARAM=BiocParallel::SnowParam(2))
+  expect_equal(g0, g1); expect_equal(g0, g2)
+  i0 <- insertionProfiles(d$regions, list(a=d$cuts), d$genome, flank=20, bias=bias,
+                          verbose=FALSE)
+  i1 <- insertionProfiles(d$regions, list(a=d$cuts), d$genome, flank=20, bias=bias,
+                          verbose=FALSE, nthreads=2L)
+  expect_equal(i0, i1)
+  expect_error(getSequenceTn5Bias(x, bias=bias, BPPARAM=2))
+  expect_error(getSequenceTn5Bias(x, bias=bias, nthreads=BiocParallel::SerialParam()))
+})
+
+test_that("getDummyCuts simulates a usable dataset", {
+  set.seed(13)
+  d <- getDummyCuts(genomeSize=100000L, nMotifs=500L, scale=1.5)
+  expect_equal(names(d), c("genome","regions","cuts","fragments","scale"))
+  expect_s4_class(d$genome, "FaFile")
+  expect_equal(length(d$regions), 500)
+  expect_equal(sum(GenomeInfoDb::seqlengths(d$cuts)), 100000)
+  expect_true(all(as.character(strand(d$cuts)) %in% c("+","-")))
+  expect_true(all(width(d$cuts)==1))
+  expect_true(all(width(d$fragments) >= 41))
+  # the motif is at the regions
+  sq <- as.character(Rsamtools::scanFa(d$genome, resize(d$regions, 7, fix="center")))
+  expect_true(all(sq=="TGACTCA"))
+  # the scale of the bias can be recovered
+  est <- estimateBiasScale(d$cuts, genome=d$genome, kmerBias=bias, minCount=10)
+  expect_lt(abs(est$scale - 1.5), 0.15)
+  # and other functions can use it
+  p <- insertionProfiles(d$regions, c(a=d$cuts), d$genome, flank=20, scale=1.5, 
+                         bias=bias, verbose=FALSE)
+  expect_equal(attr(p, "nRegions"), 500)
+  fb <- getFragmentEndBias(d$fragments, d$genome, bias=bias, verbose=FALSE)
+  expect_s4_class(fb, "GRanges")
+  expect_false(anyNA(fb$bias_start))
+  expect_error(getDummyCuts(nMotifs=1e6))
 })

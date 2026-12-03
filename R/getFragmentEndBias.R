@@ -1,16 +1,7 @@
 #' getFragmentEndBias
 #'
 #' Computes the Tn5 bias at the insertion site of each end (start and end) of
-#' each fragment. The bias is computed one chromosome at a time for all of its
-#' positions (see \code{\link{getSequenceTn5Bias}}, which is fast and
-#' multi-threaded) and then looked up at the fragment ends, which is much
-#' faster than computing the bias around each end separately unless there are
-#' very few fragments.
-#'
-#' The fragment ends are taken to be the insertion sites, i.e. the fragments
-#' are expected to be already shifted (as is the case of the fragment files
-#' produced by e.g. 10x Genomics' cellranger-atac), and the bias is the shifted
-#' bias (`shift=TRUE`) at those positions.
+#' each fragment.
 #'
 #' @param fragments Either the path to a tabix-indexed fragment file (BED-like,
 #'   with 0-based starts and end-exclusive ends, as in the fragment files), or a
@@ -25,21 +16,31 @@
 #'   than odds ratio (default).
 #' @param chromosomes Optional names of the chromosomes (as in `fragments`) to
 #'   restrict the computation to.
-#' @param nthreads The number of threads used to compute the bias.
+#' @param nthreads The number of (RcppParallel) threads used to compute the
+#'   bias along each chromosome (chromosomes are processed one at a time).
 #' @param verbose Logical; whether to print progress messages.
 #'
-#' @return For a fragment file, a data.frame with one row per fragment, with
-#'   the columns `seqnames`, `start`, `end` (as in the file, i.e. 0-based
-#'   start), `barcode` (if present in the file), `bias_start` and `bias_end`.
-#'   Fragments are in the order of the file within each chromosome, and
-#'   chromosomes in the order of the file's index. For a \code{GRanges}, the
-#'   same object (same order) with the columns `bias_start` and `bias_end`
-#'   added. Ends falling outside the sequence have `NA` bias. Internally the
-#'   bias is stored as 100*log2(OR) integers, so values are rounded to
-#'   0.01 on the log2 scale (<0.7% on the odds ratio).
+#' @return A \code{\link[GenomicRanges]{GRanges}} of the fragments, with the 
+#'   metadata columns `bias_start` and `bias_end`. (For a fragment file, the 
+#'   fragments are returned with 1-based, so start incremented by one). Ends 
+#'   falling outside the sequence have `NA` bias. The bias is stored as 
+#'   100*log2(OR) integers.
+#'   
+#' @details
+#' The bias is computed one chromosome at a time for all of its positions 
+#' using \code{\link{getSequenceTn5Bias}} (to which the `nthreads` argument is
+#' passed), and then looked up at the fragment ends (which is much faster than 
+#' computing the bias around each end separately unless there are very few 
+#' fragments).
+#' The fragment ends are taken to be the insertion sites, i.e. the fragments
+#' are expected to be already shifted (as is the case of the fragment files
+#' produced by e.g. 10x Genomics' cellranger-atac), and the bias is the shifted
+#' bias (`shift=TRUE`) at those positions.
+#' 
 #' @export
 #' @importFrom Rsamtools seqnamesTabix scanTabix
 #' @importFrom GenomeInfoDb seqlengths
+#' @importFrom S4Vectors DataFrame mcols mcols<-
 #' @examples
 #' set.seed(1)
 #' s <- paste(sample(c("A","C","G","T"), 1000, replace=TRUE), collapse="")
@@ -102,7 +103,6 @@ getFragmentEndBias <- function(fragments, genome, bias=NULL, scale=1,
     names(sq) <- chr
     b <- getSequenceTn5Bias(sq, bias=bias, nthreads=nthreads, asInteger=TRUE,
                             shift=TRUE, scale=scale, verbose=FALSE)[[1]]
-    rm(sq)
     b <- as.integer(b)
     look <- function(p){
       v <- rep(NA_integer_, length(p))
@@ -111,7 +111,6 @@ getFragmentEndBias <- function(fragments, genome, bias=NULL, scale=1,
       conv(v)
     }
     out <- list(info=info, bias_start=look(p1), bias_end=look(p2))
-    rm(b); gc(FALSE)
     out
   })
   res <- res[!vapply(res, is.null, logical(1))]
@@ -127,6 +126,8 @@ getFragmentEndBias <- function(fragments, genome, bias=NULL, scale=1,
   out <- do.call(rbind, lapply(res, function(r){
     cbind(r$info, bias_start=r$bias_start, bias_end=r$bias_end)
   }))
-  row.names(out) <- NULL
-  out
+  mc <- out[,setdiff(colnames(out), c("seqnames","start","end")), drop=FALSE]
+  gr <- GRanges(out$seqnames, IRanges(out$start + 1L, out$end))
+  mcols(gr) <- DataFrame(mc, row.names=NULL)
+  gr
 }

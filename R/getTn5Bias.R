@@ -29,10 +29,10 @@
 #' bias <- getTn5Bias()
 #' head(bias)
 getTn5Bias <- function(convert=TRUE){
-  tn5bias <- get(data("tn5bias", package="tn5bias", envir=environment()), 
-                 envir=environment())
+  e <- new.env()
+  data("tn5biasKmers", package="tn5bias", envir=e)
   kmers <- .getKmers()
-  d <- data.frame(kmer=kmers, bias=head(tn5bias, length(kmers)))
+  d <- data.frame(kmer=kmers, bias=e$tn5biasKmers)
   if(convert) d$bias <- 2^(d$bias/100)
   d <- d[order(d$kmer, method="radix"), ]
   row.names(d) <- NULL

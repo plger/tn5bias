@@ -10,9 +10,16 @@
 #'   'bias'. By default, an (internal) table derived from SELMA will be used 
 #'   (see \link{getTn5Bias}). When calling the function many times, it is 
 #'   faster to call \code{\link{getTn5Bias}} once and pass the result here.
-#' @param nthreads The number of threads to use (default 1). Alternatively, a
-#'   \code{BiocParallelParam} object, in which case parallelization is done
-#'   across sequences.
+#' @param nthreads The number of (RcppParallel) threads to use to compute the 
+#'   bias along a sequence (default 1). This is independent of `BPPARAM`: with
+#'   a multi-worker `BPPARAM`, each worker uses `nthreads` threads, so keep
+#'   `nthreads` low to avoid oversubscribing the cores.
+#' @param BPPARAM A \code{\link[BiocParallel]{BiocParallelParam}} object 
+#'   specifying whether and how to parallelize across sequences (default 
+#'   \code{SerialParam()}, i.e. no parallelization). Using several sequences 
+#'   with a multi-worker `BPPARAM` is the most efficient strategy when the 
+#'   input contains many short sequences; for few long sequences, use 
+#'   `nthreads` instead (and not both).
 #' @param complement Logical; whether to compute the bias of cuts on the 
 #'  negative strand (i.e. the 5' end of negative-strand reads, reported at 
 #'  their genomic position). Only relevant when `shift=FALSE`.
@@ -20,8 +27,8 @@
 #'  ratio to rounded 100*log2(OR) to ease the memory footprint. Recommended when
 #'  computing genome-wide bias.
 #' @param shift Logical; whether to shift the bias, so that it represents not the 5'
-#'  ends of (positives) fragments, but the insertion site (midpoint between the
-#'  cleavages sites on each strand, i.e. 4 bp after the 5' end of a 
+#'  ends of (positive-strand) reads, but the insertion site (midpoint between the
+#'  cleavage sites on each strand, i.e. 4 bp after the 5' end of a 
 #'  positive-strand read). The shifted bias is consistent with the 
 #'  shifting often performed on ATAC-seq data, and is thus enabled by default.
 #'  Note, however, that this is different from the original SELMA methods.
@@ -38,7 +45,7 @@
 #' @importFrom stats setNames
 #' @importFrom Biostrings reverseComplement DNAStringSet DNAString width
 #' @importFrom Rsamtools scanFa
-#' @importFrom BiocParallel bplapply MulticoreParam SerialParam bpnworkers
+#' @importFrom BiocParallel bplapply SerialParam bpnworkers
 #' @import IRanges
 #' @importFrom GenomeInfoDb seqlengths
 #' @importFrom GenomicRanges GRanges
@@ -48,23 +55,19 @@
 #' @examples
 #' fakeSequence <- "NNNNNACGTACGTGCGGGCTATGTCACGTNNNNNNN"
 #' getSequenceTn5Bias(fakeSequence)
-getSequenceTn5Bias <- function(x, bias=NULL, nthreads=1L, complement=FALSE, 
-                               asInteger=FALSE, shift=TRUE, scale=1, verbose=TRUE){
+getSequenceTn5Bias <- function(x, bias=NULL, complement=FALSE, asInteger=FALSE,
+                               shift=TRUE, scale=1, verbose=TRUE,
+                               nthreads=1L, BPPARAM=SerialParam()){
   stopifnot(is.numeric(scale), length(scale)==1, is.finite(scale))
-  stopifnot(inherits(nthreads, "BiocParallelParam") || 
-              (is.numeric(nthreads) && length(nthreads)==1 && nthreads>=1))
+  stopifnot(is.numeric(nthreads), length(nthreads)==1, nthreads>=1,
+            inherits(BPPARAM, "BiocParallelParam"))
   fa <- NULL
   if(is(x, "DNAString")) x <- DNAStringSet(x)
-  if(is(x, "DNAStringSet")){
-    totalSize <- sum(width(x))
-  }else if(is.character(x)){
-    totalSize <- sum(nchar(x))
-  }else if(is(x, "FaFile")){
+  if(is(x, "FaFile")){
     fa <- x
     sl <- seqlengths(fa)
-    totalSize <- sum(sl)
     x <- as.list(sl)
-  }else{
+  }else if(!is(x, "DNAStringSet") && !is.character(x)){
     stop("Unrecognized input format!")
   }
   if(is.null(names(x))) names(x) <- paste0("seq", seq_along(x))
@@ -91,24 +94,11 @@ getSequenceTn5Bias <- function(x, bias=NULL, nthreads=1L, complement=FALSE,
     complement <- FALSE
   }
   
-  if(length(x)==1) verbose <- FALSE
-  if(parOverSeqs <- (length(x) > (totalSize/length(x))/10)){
-    if(inherits(nthreads, "BiocParallelParam")){
-      bp <- nthreads
-    }else if(nthreads>1){
-      bp <- MulticoreParam(nthreads, progressbar=verbose)
-    }else{
-      bp <- SerialParam(progressbar=verbose)
-    }
-    setThreadOptions(1)
-  }else{
-    if(inherits(nthreads, "BiocParallelParam")) nthreads <- bpnworkers(nthreads)
-    setThreadOptions(nthreads)
-    bp <- SerialParam(progressbar=verbose)
-  }
-  
+  nthreads <- as.integer(nthreads)
+
   # iterate by index, as sequence names are not necessarily unique
-  results <- bplapply(seq_along(x), BPPARAM=bp, function(i){
+  results <- bplapply(seq_along(x), BPPARAM=BPPARAM, function(i){
+    setThreadOptions(nthreads)
     if(is.null(fa)){
       s_char <- as.character(x[[i]])
     }else{
